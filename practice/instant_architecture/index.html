@@ -58,6 +58,40 @@
                 font: inherit;
             }
 
+            .seed-control-row {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                margin-bottom: 16px;
+            }
+
+            .seed-control-row input {
+                min-width: 0;
+            }
+
+            .seed-control-row.is-locked input,
+            .seed-control-row.is-locked .seed-lock-toggle {
+                background-color: #e5e5e5;
+            }
+
+            .seed-lock-toggle {
+                display: grid;
+                flex: 0 0 44px;
+                width: 44px;
+                height: 44px;
+                place-items: center;
+                padding: 8px;
+                border: 1px solid #bdbdbd;
+                border-radius: 6px;
+                background: white;
+                cursor: pointer;
+            }
+
+            .seed-lock-toggle img {
+                width: 24px;
+                height: 24px;
+            }
+
             /* 覆蓋可能存在的全域 label 換行樣式，並消除預設外距 */
              .inline-label {
                 display: inline-block;
@@ -141,6 +175,13 @@
         <main>
             <section class="panel" aria-labelledby="parameters-title">
                 <h1 id="parameters-title">參數面板</h1>
+                <label for="random-seed-input">Random Seed</label>
+                <div class="seed-control-row">
+                    <input id="random-seed-input" type="number" min="0" max="4294967295" step="1" value="0">
+                    <button class="seed-lock-toggle" id="random-seed-lock" type="button" aria-label="鎖定 Random Seed" aria-pressed="false" title="未鎖定">
+                        <img id="random-seed-lock-icon" src="/img/google_material_icon_lock_open.png" alt="">
+                    </button>
+                </div>
                 <label for="W-input">整個建築的寬度（X軸）</label>
                 <input id="W-input" type="number" min="1" step="1" value="2" oninput="this.value = this.value.replace(/[^0-9]/g, '')">
                 <label for="H-input">整個建築的高度（Y軸）</label>
@@ -387,6 +428,7 @@
 
             function procedural_generation() {
                 const symbols = [];
+                const random = createRandomFunction();
 
                 // 取得使用者輸入的參數
                 try {
@@ -439,14 +481,13 @@
                         console.error(`No split rules defined for symbol: ${current_symbol.symbol}`);
                         continue;
                     }
-
                     const matched_rules = [];
                     for (const rule of rules) {
                         if (rule.attr_matching(current_symbol.attr)) {
                             matched_rules.push(rule);
                         }
                     }
-                    const matched_rule = matched_rules[Math.floor(Math.random() * matched_rules.length)];
+                    const matched_rule = matched_rules[Math.floor(random() * matched_rules.length)];
 
                     if (matched_rule) {
                         const new_symbols = matched_rule.generate(current_symbol.attr);
@@ -515,6 +556,52 @@
                     }
                 }
                 material.dispose(); // 釋放 Material
+            }
+
+            /////////////////////////////////////////////////
+            // Random Seed Lock:
+            /////////////////////////////////////////////////
+
+            const randomSeedInput = document.querySelector("#random-seed-input");
+            const randomSeedLock = document.querySelector("#random-seed-lock");
+            const randomSeedLockIcon = document.querySelector("#random-seed-lock-icon");
+            const randomSeedControl = document.querySelector(".seed-control-row");
+            let randomSeedLocked = false;
+
+            randomSeedLock.addEventListener("click", () => {
+                randomSeedLocked = !randomSeedLocked;
+                randomSeedControl.classList.toggle("is-locked", randomSeedLocked);
+                randomSeedLock.setAttribute("aria-pressed", String(randomSeedLocked));
+                randomSeedLock.setAttribute("aria-label", randomSeedLocked ? "解除 Random Seed 鎖定" : "鎖定 Random Seed");
+                randomSeedLock.title = randomSeedLocked ? "已鎖定" : "未鎖定";
+                randomSeedLockIcon.src = randomSeedLocked
+                    ? "/img/google_material_icon_lock.png"
+                    : "/img/google_material_icon_lock_open.png";
+            });
+
+            function createRandomFunction() {
+                // 選擇 seed
+                let seed;
+                if (randomSeedLocked) {
+                    seed = Number(randomSeedInput.value);
+                    if (randomSeedInput.value.trim() === "" || !Number.isInteger(seed) || seed < 0 || seed > 4294967295) {
+                        window.alert("請輸入 0 到 4294967295 之間的整數 Random Seed。");
+                        return;
+                    }
+                } else {
+                    seed = window.crypto.getRandomValues(new Uint32Array(1))[0];
+                    randomSeedInput.value = String(seed);
+                }
+
+                // 使用 xorshift32 演算法生成隨機數
+                let state = seed >>> 0;
+                return function () {
+                    state = (state + 0x6D2B79F5) >>> 0;
+                    let value = state;
+                    value = Math.imul(value ^ (value >>> 15), value | 1);
+                    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+                    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+                };
             }
         </script>
     </body>
