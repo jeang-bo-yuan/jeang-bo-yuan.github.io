@@ -57,20 +57,14 @@
                 font: inherit;
             }
 
-            .checkbox-row {
-                display: flex;          /* 強制子元素橫向排在同一列（若想讓多個選項並排可改 inline-flex） */
-                align-items: center;    /* 讓方框與文字在垂直方向精準置中對齊 */
-                gap: 8px;               /* 控制方框與文字之間的間距 */
-            }
-
             /* 覆蓋可能存在的全域 label 換行樣式，並消除預設外距 */
-            .checkbox-row label {
+             .check-box-label {
                 display: inline-block;
                 margin: 0;
                 cursor: pointer;
             }
 
-            .checkbox-row input[type="checkbox"] {
+            input[type="checkbox"] {
                 margin: 0;
                 cursor: pointer;
                 width: auto;
@@ -152,13 +146,15 @@
                 <label for="D-input">整個建築的深度（Z軸）</label>
                 <input id="D-input" type="number" min="1" step="1" value="2" oninput="this.value = this.value.replace(/[^0-9]/g, '')">
                 <p class="hint">輸入大於 0 的整數，單位：3 公尺</p>
+                <label for="L-shaped-toggle" class="check-box-label">生成 L 形建築</label>
+                <input type="checkbox" id="L-shaped-toggle">
+                <p class="hint">勾選以生成 L 形狀的建築</p>
                 <button onclick="procedural_generation()">生成</button>
 
                 <hr/>
-                <div class="checkbox-row">
-                    <label for="wireframe-toggle">線框模式</label>
-                    <input type="checkbox" id="wireframe-toggle" onchange="toggleBuildingWireframe()">
-                </div>
+                <h1 id="parameters-title">渲染</h1>
+                <label for="wireframe-toggle" class="check-box-label">線框模式</label>
+                <input type="checkbox" id="wireframe-toggle" onchange="setBuildingWireframe()">
             </section>
 
             <section class="viewer" aria-label="3D 模型預覽">
@@ -194,6 +190,12 @@
              * 
              * 物體從 Attribute 座標系轉換到世界座標系（World）時，先旋轉再平移，公式如下：
              * P_world = R_attr * P_attr + T_attr
+             * 
+             * 其他和 Symbol 相關的屬性可以在 attr 中自由添加，並且會被傳遞給子 Symbol
+             * 這些屬性會以 "__SymbolName__" 開頭來命名
+             * 如下
+             * - __S__L_shaped（Boolean，表示是否為 L 形狀的建築）
+             * - __BasicBox__wall_side（四位的 bit flag 組成的數字，依序代表 +X、-Z、-X、+Z 方向是否要有牆面）
              */
 
             /**
@@ -229,7 +231,60 @@
             // 2. generate: 生成更多 Symbol 並且用 Control Grammar 來決定新的 Symbol 的屬性
             /////////////////////////////////////////////////
 
-            class S_to_WallAndRoof {
+            class S_to_SquareBasicBox {
+                constructor() {}
+
+                attr_matching(attr) {
+                    return !attr.__S__L_shaped; // 這裡可以根據 attr 判斷是否符合該規則的條件
+                }
+
+                generate(attr) {
+                    // 生成一個 BasicBox，並且設定四面牆壁都要生成
+                    return [{symbol: "BasicBox", attr: {...attr, "__BasicBox__wall_side": 0b1111}}];
+                }
+            }
+
+            class S_to_LShapeBasicBox {
+                constructor() {}
+
+                attr_matching(attr) {
+                    return attr.__S__L_shaped; // 這裡可以根據 attr 判斷是否符合該規則的條件
+                }
+
+                generate(attr) {
+                    const newSymbols = [];
+                    const wall_side = [0b1011, 0b1101, 0b0110]; // 三個 BasicBox 的牆壁生成情況，依序為 (+X, -Z, -X, +Z)
+
+                    for (let i = 1; i < 4; i++) {
+                        // X偏移： (-, +, -)
+                        // Z偏移： (+, -, -)
+                        const localPosition = new THREE.Vector3(
+                            (i % 2 == 0 ? attr.W / 4 : -attr.W / 4),
+                            0,
+                            (i < 2 ? attr.D / 4 : -attr.D / 4)
+                        )
+
+                        const worldTransform = localTransformToWorld(attr, localPosition, new THREE.Quaternion());
+
+                        newSymbols.push({
+                            symbol: "BasicBox",
+                            attr: {
+                                ...attr, // Attribute Propagation: 繼承父層的屬性
+                                W: attr.W / 2,
+                                H: attr.H,
+                                D: attr.D / 2,
+                                position: worldTransform.position,
+                                quat: worldTransform.quat,
+                                __BasicBox__wall_side: wall_side[i - 1]
+                            }
+                        });
+                    }
+
+                    return newSymbols;
+                }
+            }
+
+            class BasicBox_to_WallAndRoof {
                 constructor() {}
 
                 attr_matching(attr) {
@@ -241,6 +296,10 @@
                     // 依序繞著 Y 軸生成四面牆壁（牆壁區域座標系中 +Z 朝外）
                     // 方向分別為：+X、-Z、-X、+Z
                     for (let i = 0; i < 4; i++) {
+                        if ((attr.__BasicBox__wall_side & (1 << (3 - i))) === 0) {
+                            continue; // 如果該方向不需要生成牆壁，則跳過
+                        }
+
                         const angle = (Math.PI / 2) * i;
                         const localPosition = new THREE.Vector3(
                             + (attr.W / 2) * Math.cos(angle),
@@ -253,6 +312,7 @@
                         result.push({
                             symbol: "Wall",
                             attr: {
+                                ...attr, // Attribute Propagation: 繼承父層的屬性
                                 W: (i % 2 === 0) ? attr.D : attr.W, // 偶數面牆壁使用 D，奇數面牆壁使用 W
                                 H: attr.H,
                                 D: 0.01, // 假設牆壁厚度為 0.01
@@ -268,6 +328,7 @@
                     result.push({
                         symbol: "Roof",
                         attr: {
+                            ...attr, // Attribute Propagation: 繼承父層的屬性
                             W: attr.W,
                             H: attr.D,
                             D: 0.01, // 假設屋頂厚度為 0.01
@@ -303,7 +364,11 @@
 
             const split_grammar = {
                 "S": [
-                    new S_to_WallAndRoof()
+                    new S_to_SquareBasicBox(),
+                    new S_to_LShapeBasicBox()
+                ],
+                "BasicBox": [
+                    new BasicBox_to_WallAndRoof()
                 ]
             };
 
@@ -332,7 +397,8 @@
                             H: H * UNIT_SIZE,
                             D: D * UNIT_SIZE,
                             position: new THREE.Vector3(0, H * UNIT_SIZE / 2, 0),
-                            quat: new THREE.Quaternion()
+                            quat: new THREE.Quaternion(),
+                            __S__L_shaped: document.querySelector("#L-shaped-toggle").checked
                         }
                     })
 
@@ -349,7 +415,7 @@
 
                 // 開始語法生成過程
                 while (symbols.length > 0) {
-                    console.log("Current symbols:", symbols.map(s => s.symbol));
+                    console.log("Current symbols:", symbols.map(s => s.symbol).join(", "));
                     const current_symbol = symbols.pop();
 
                     // 如果是終端符號，則直接生成幾何體
@@ -366,13 +432,13 @@
                         continue;
                     }
 
-                    let matched_rule = null;
+                    const matched_rules = [];
                     for (const rule of rules) {
                         if (rule.attr_matching(current_symbol.attr)) {
-                            matched_rule = rule;
-                            break;
+                            matched_rules.push(rule);
                         }
                     }
+                    const matched_rule = matched_rules[Math.floor(Math.random() * matched_rules.length)];
 
                     if (matched_rule) {
                         const new_symbols = matched_rule.generate(current_symbol.attr);
@@ -381,6 +447,8 @@
                         console.error(`No matching rule found for symbol: ${current_symbol.symbol} with attributes:`, current_symbol.attr);
                     }
                 }
+
+                setBuildingWireframe();
             }
             // export
             window.procedural_generation = procedural_generation;
@@ -389,18 +457,20 @@
             // Helper:
             /////////////////////////////////////////////////
 
-            function toggleBuildingWireframe() {
+            function setBuildingWireframe() {
+                const value = document.querySelector("#wireframe-toggle").checked;
+
                 building_group.traverse((child) => {
                     if (child.isMesh && child.material) {
                         if (Array.isArray(child.material)) {
-                            child.material.forEach((m) => (m.wireframe = !m.wireframe));
+                            child.material.forEach((m) => (m.wireframe = value));
                         } else {
-                            child.material.wireframe = !child.material.wireframe;
+                            child.material.wireframe = value;
                         }
                     }
                 });
             }
-            window.toggleBuildingWireframe = toggleBuildingWireframe;
+            window.setBuildingWireframe = setBuildingWireframe;
 
             function clearScene(scene) {
                 // 1. 遍歷場景中的所有子物件，手動釋放幾何體、材質與貼圖
