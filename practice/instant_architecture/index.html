@@ -20,7 +20,7 @@
 
             .panel,
             .viewer {
-                overflow: hidden;
+                overflow: auto;
                 border: 1px solid #e3e3e3;
                 border-radius: 12px;
                 background: white;
@@ -29,6 +29,7 @@
 
             .panel {
                 padding: 20px;
+                max-height: calc(80vh - 40px);
             }
 
             h1,
@@ -58,7 +59,7 @@
             }
 
             /* 覆蓋可能存在的全域 label 換行樣式，並消除預設外距 */
-             .check-box-label {
+             .inline-label {
                 display: inline-block;
                 margin: 0;
                 cursor: pointer;
@@ -79,6 +80,7 @@
             .viewer {
                 position: relative;
                 min-height: 520px;
+                max-height: 80vh;
             }
 
             .viewer canvas {
@@ -146,14 +148,20 @@
                 <label for="D-input">整個建築的深度（Z軸）</label>
                 <input id="D-input" type="number" min="1" step="1" value="2" oninput="this.value = this.value.replace(/[^0-9]/g, '')">
                 <p class="hint">輸入大於 0 的整數，單位：3 公尺</p>
-                <label for="L-shaped-toggle" class="check-box-label">生成 L 形建築</label>
-                <input type="checkbox" id="L-shaped-toggle">
-                <p class="hint">勾選以生成 L 形狀的建築</p>
+
+                <label for="building-shape" class="inline-label">建築形狀</label>
+                <select id="building-shape">
+                    <option value="-1">隨機</option>
+                    <option value="0">長方形</option>
+                    <option value="1">L 形</option>
+                </select>
+                <p class="hint">選擇 footprint 的樣式</p>
+
                 <button onclick="procedural_generation()">生成</button>
 
                 <hr/>
                 <h1 id="parameters-title">渲染</h1>
-                <label for="wireframe-toggle" class="check-box-label">線框模式</label>
+                <label for="wireframe-toggle" class="inline-label">線框模式</label>
                 <input type="checkbox" id="wireframe-toggle" onchange="setBuildingWireframe()">
             </section>
 
@@ -194,7 +202,7 @@
              * 其他和 Symbol 相關的屬性可以在 attr 中自由添加，並且會被傳遞給子 Symbol
              * 這些屬性會以 "__SymbolName__" 開頭來命名
              * 如下
-             * - __S__L_shaped（Boolean，表示是否為 L 形狀的建築）
+             * - __S_shape__（Int，建築 footprint 的形狀，每個值的意義見上方 #building-shape 下拉選單）
              * - __BasicBox__wall_side（四位的 bit flag 組成的數字，依序代表 +X、-Z、-X、+Z 方向是否要有牆面）
              */
 
@@ -235,7 +243,7 @@
                 constructor() {}
 
                 attr_matching(attr) {
-                    return !attr.__S__L_shaped; // 這裡可以根據 attr 判斷是否符合該規則的條件
+                    return attr.__S_shape__ <= 0; // 這裡可以根據 attr 判斷是否符合該規則的條件
                 }
 
                 generate(attr) {
@@ -248,7 +256,7 @@
                 constructor() {}
 
                 attr_matching(attr) {
-                    return attr.__S__L_shaped; // 這裡可以根據 attr 判斷是否符合該規則的條件
+                    return attr.__S_shape__ === 1 || attr.__S_shape__ === -1;
                 }
 
                 generate(attr) {
@@ -398,7 +406,7 @@
                             D: D * UNIT_SIZE,
                             position: new THREE.Vector3(0, H * UNIT_SIZE / 2, 0),
                             quat: new THREE.Quaternion(),
-                            __S__L_shaped: document.querySelector("#L-shaped-toggle").checked
+                            __S_shape__: parseInt(document.querySelector("#building-shape").value)
                         }
                     })
 
