@@ -42,13 +42,13 @@
                 font-size: 1.2rem;
             }
 
-            .size-label {
+            label {
                 display: block;
                 margin-bottom: 8px;
                 font-weight: 600;
             }
 
-            .size-input {
+            input {
                 box-sizing: border-box;
                 width: 100%;
                 padding: 10px 12px;
@@ -57,17 +57,29 @@
                 font: inherit;
             }
 
-            .hint,
-            .dimensions {
+            .checkbox-row {
+                display: flex;          /* 強制子元素橫向排在同一列（若想讓多個選項並排可改 inline-flex） */
+                align-items: center;    /* 讓方框與文字在垂直方向精準置中對齊 */
+                gap: 8px;               /* 控制方框與文字之間的間距 */
+            }
+
+            /* 覆蓋可能存在的全域 label 換行樣式，並消除預設外距 */
+            .checkbox-row label {
+                display: inline-block;
+                margin: 0;
+                cursor: pointer;
+            }
+
+            .checkbox-row input[type="checkbox"] {
+                margin: 0;
+                cursor: pointer;
+                width: auto;
+            }
+
+            .hint {
                 color: #666;
                 font-size: 0.9rem;
                 line-height: 1.5;
-            }
-
-            .dimensions {
-                margin-top: 16px;
-                padding-top: 16px;
-                border-top: 1px solid #e8e8e8;
             }
 
             .viewer {
@@ -133,10 +145,20 @@
         <main>
             <section class="panel" aria-labelledby="parameters-title">
                 <h1 id="parameters-title">參數面板</h1>
-                <label class="size-label" for="size-input">立方體邊長 S</label>
-                <input class="size-input" id="size-input" type="number" min="0.1" step="0.1" value="2">
-                <p class="hint">輸入大於 0 的數值，單位：公尺</p>
-                <p class="dimensions" id="dimensions" aria-live="polite"></p>
+                <label for="W-input">整個建築的寬度（X軸）</label>
+                <input id="W-input" type="number" min="1" step="1" value="2" oninput="this.value = this.value.replace(/[^0-9]/g, '')">
+                <label for="H-input">整個建築的高度（Y軸）</label>
+                <input id="H-input" type="number" min="1" step="1" value="2" oninput="this.value = this.value.replace(/[^0-9]/g, '')">
+                <label for="D-input">整個建築的深度（Z軸）</label>
+                <input id="D-input" type="number" min="1" step="1" value="2" oninput="this.value = this.value.replace(/[^0-9]/g, '')">
+                <p class="hint">輸入大於 0 的整數，單位：3 公尺</p>
+                <button onclick="procedural_generation()">生成</button>
+
+                <hr/>
+                <div class="checkbox-row">
+                    <label for="wireframe-toggle">線框模式</label>
+                    <input type="checkbox" id="wireframe-toggle" onchange="toggleBuildingWireframe()">
+                </div>
             </section>
 
             <section class="viewer" aria-label="3D 模型預覽">
@@ -153,19 +175,269 @@
 
             const viewer = document.querySelector(".viewer");
             const status = document.querySelector("#status");
+            const building_group = new THREE.Group();
+            scene.add(building_group);
             setupViewer(viewer);
+
+            const axesHelper = new THREE.AxesHelper(5);
+            scene.add(axesHelper);
+
+            const UNIT_SIZE = 3; // 單位尺寸：3 公尺
+
+            /**
+             * Attribute 定義：
+             * - W: 寬度（in X 軸）
+             * - H: 高度（in Y 軸）
+             * - D: 深度（in Z 軸）
+             * - position: 幾何體的位置（in World）
+             * - quat: 幾何體的旋轉角度（THREE.Quaternion in World）
+             * 
+             * 物體從 Attribute 座標系轉換到世界座標系（World）時，先旋轉再平移，公式如下：
+             * P_world = R_attr * P_attr + T_attr
+             */
+
+            /**
+             * 將 Attribute 座標系下的位置與旋轉角度轉換為世界座標系下的位置與旋轉角度
+             * @param {Object} attr - Attribute 座標系下的屬性物件，包含 position 與 quat
+             * @param {THREE.Vector3} localPosition - Attribute 座標系下的位置
+             * @param {THREE.Quaternion} localQuat - Attribute 座標系下的旋轉角度
+             * @return {Object} - 世界座標系下的位置與旋轉角度，包含 position 與 quat
+             */
+            function localTransformToWorld(attr, localPosition, localQuat) {
+                // P_world = R_attr * (R_local * P_local + T_local) + T_attr
+                //         = (R_attr * R_local) * P_local + (R_attr * T_local + T_attr)
+                const worldPosition = new THREE.Vector3();
+                const worldQuaternion = new THREE.Quaternion();
+                localPosition = localPosition.clone();
+
+                // 計算世界座標系下的位置
+                worldPosition.copy(attr.position).add(localPosition.applyQuaternion(attr.quat));
+
+                // 計算世界座標系下的旋轉角度
+                worldQuaternion.multiplyQuaternions(attr.quat, localQuat);
+
+                return {
+                    position: worldPosition,
+                    quat: worldQuaternion
+                };
+            }
             
-            // 範例：建立一個立方體，並加入到場景中
-            const buildingGroup = new THREE.Group();
-            scene.add(buildingGroup);
-            const cube = new THREE.Mesh(
-                new THREE.BoxGeometry(1, 1, 1),
-                new THREE.MeshStandardMaterial({ color: 0x9aa3ad }),
-            );
-            cube.position.set(0, 0.5, 0);
-            cube.castShadow = true;
-            cube.receiveShadow = true;
-            buildingGroup.add(cube);            
+            /////////////////////////////////////////////////
+            // Split Rules:
+            // 每個 Split Rule 都包含兩個成員：
+            // 1. attr_matching: 檢查目前 Symbol 的屬性是否符合該規則的條件
+            // 2. generate: 生成更多 Symbol 並且用 Control Grammar 來決定新的 Symbol 的屬性
+            /////////////////////////////////////////////////
+
+            class S_to_WallAndRoof {
+                constructor() {}
+
+                attr_matching(attr) {
+                    return true; // 這裡可以根據 attr 判斷是否符合該規則的條件
+                }
+
+                generate(attr) {
+                    const result = [];
+                    // 依序繞著 Y 軸生成四面牆壁（牆壁區域座標系中 +Z 朝外）
+                    // 方向分別為：+X、-Z、-X、+Z
+                    for (let i = 0; i < 4; i++) {
+                        const angle = (Math.PI / 2) * i;
+                        const localPosition = new THREE.Vector3(
+                            + (attr.W / 2) * Math.cos(angle),
+                            0,
+                            - (attr.D / 2) * Math.sin(angle)
+                        );
+                        // 先轉 90 度，讓牆壁的 +Z 朝外，然後再轉到對應的角度
+                        const localQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, angle + (Math.PI / 2), 0));
+                        const worldTransform = localTransformToWorld(attr, localPosition, localQuat);
+                        result.push({
+                            symbol: "Wall",
+                            attr: {
+                                W: (i % 2 === 0) ? attr.D : attr.W, // 偶數面牆壁使用 D，奇數面牆壁使用 W
+                                H: attr.H,
+                                D: 0.01, // 假設牆壁厚度為 0.01
+                                position: worldTransform.position,
+                                quat: worldTransform.quat
+                            }
+                        });
+                    }
+
+                    const roofLocalPosition = new THREE.Vector3(0, attr.H / 2, 0);
+                    const roofLocalQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
+                    const roofWorldTransform = localTransformToWorld(attr, roofLocalPosition, roofLocalQuat);
+                    result.push({
+                        symbol: "Roof",
+                        attr: {
+                            W: attr.W,
+                            H: attr.D,
+                            D: 0.01, // 假設屋頂厚度為 0.01
+                            position: roofWorldTransform.position,
+                            quat: roofWorldTransform.quat
+                        }
+                    });
+                    return result;
+                }
+            }
+
+            /////////////////////////////////////////////////
+            // Terminal Symbols:
+            /////////////////////////////////////////////////
+
+            function plane_geometry(attr) {
+                const geometry = new THREE.PlaneGeometry(attr.W, attr.H);
+                const material = new THREE.MeshStandardMaterial({ color: 0x9aa3ad });
+                const mesh = new THREE.Mesh(geometry, material);
+                mesh.position.copy(attr.position);
+                mesh.quaternion.copy(attr.quat);
+                mesh.castShadow = true;
+                mesh.receiveShadow = true;
+                building_group.add(mesh);
+
+                const localAxesHelper = new THREE.AxesHelper(1);
+                mesh.add(localAxesHelper);
+            }
+
+            /////////////////////////////////////////////////
+            // Procedural Generation:
+            /////////////////////////////////////////////////
+
+            const split_grammar = {
+                "S": [
+                    new S_to_WallAndRoof()
+                ]
+            };
+
+            const terminal_symbols = {
+                "Wall": plane_geometry,
+                "Roof": plane_geometry
+            };
+
+            function procedural_generation() {
+                const symbols = [];
+
+                // 取得使用者輸入的參數
+                try {
+                    const W = parseInt(document.querySelector("#W-input").value);
+                    const H = parseInt(document.querySelector("#H-input").value);
+                    const D = parseInt(document.querySelector("#D-input").value);
+
+                    if (isNaN(W) || isNaN(H) || isNaN(D) || W <= 0 || H <= 0 || D <= 0) {
+                        throw new Error("Invalid input");
+                    }
+
+                    symbols.push({
+                        symbol: "S",
+                        attr: {
+                            W: W * UNIT_SIZE,
+                            H: H * UNIT_SIZE,
+                            D: D * UNIT_SIZE,
+                            position: new THREE.Vector3(0, H * UNIT_SIZE / 2, 0),
+                            quat: new THREE.Quaternion()
+                        }
+                    })
+
+                    cameraLookat(new THREE.Vector3(1, 1, 1).multiplyScalar(Math.max(W, H, D) * 4.5)
+                                , new THREE.Vector3(0, H * 3 / 2, 0));
+                }
+                catch (error) {
+                    window.alert("請輸入有效的整數參數！");
+                    return;
+                }
+
+                // 清空場景中的舊建築物件
+                clearScene(building_group);
+
+                // 開始語法生成過程
+                while (symbols.length > 0) {
+                    console.log("Current symbols:", symbols.map(s => s.symbol));
+                    const current_symbol = symbols.pop();
+
+                    // 如果是終端符號，則直接生成幾何體
+                    if (terminal_symbols[current_symbol.symbol]) {
+                        terminal_symbols[current_symbol.symbol](current_symbol.attr);
+                        continue;
+                    }
+
+                    // 如果不是終端符號，則尋找對應的 Split Rule
+                    const rules = split_grammar[current_symbol.symbol];
+
+                    if (!rules) {
+                        console.error(`No split rules defined for symbol: ${current_symbol.symbol}`);
+                        continue;
+                    }
+
+                    let matched_rule = null;
+                    for (const rule of rules) {
+                        if (rule.attr_matching(current_symbol.attr)) {
+                            matched_rule = rule;
+                            break;
+                        }
+                    }
+
+                    if (matched_rule) {
+                        const new_symbols = matched_rule.generate(current_symbol.attr);
+                        symbols.push(...new_symbols);
+                    } else {
+                        console.error(`No matching rule found for symbol: ${current_symbol.symbol} with attributes:`, current_symbol.attr);
+                    }
+                }
+            }
+            // export
+            window.procedural_generation = procedural_generation;
+            
+            /////////////////////////////////////////////////
+            // Helper:
+            /////////////////////////////////////////////////
+
+            function toggleBuildingWireframe() {
+                building_group.traverse((child) => {
+                    if (child.isMesh && child.material) {
+                        if (Array.isArray(child.material)) {
+                            child.material.forEach((m) => (m.wireframe = !m.wireframe));
+                        } else {
+                            child.material.wireframe = !child.material.wireframe;
+                        }
+                    }
+                });
+            }
+            window.toggleBuildingWireframe = toggleBuildingWireframe;
+
+            function clearScene(scene) {
+                // 1. 遍歷場景中的所有子物件，手動釋放幾何體、材質與貼圖
+                scene.traverse((object) => {
+                    if (!object.isMesh) return;
+
+                    // 釋放幾何體 (BufferGeometry)
+                    if (object.geometry) {
+                    object.geometry.dispose();
+                    }
+
+                    // 釋放材質 (Material) 與其包含的貼圖 (Texture)
+                    if (object.material) {
+                    if (Array.isArray(object.material)) {
+                        // 處理多材質陣列 (Multi-material)
+                        object.material.forEach((material) => disposeMaterial(material));
+                    } else {
+                        disposeMaterial(object.material);
+                    }
+                    }
+                });
+
+                // 2. 從場景圖中移除所有子物件（包含 Group、Mesh、Light、Helper 等）
+                scene.clear();
+            }
+
+            // 輔助函式：釋放單一材質及其所有貼圖屬性
+            function disposeMaterial(material) {
+                // 檢查材質上的所有屬性（如 map, normalMap, roughnessMap, envMap 等）
+                for (const key of Object.keys(material)) {
+                    const value = material[key];
+                    if (value && typeof value === "object" && "minFilter" in value) {
+                    value.dispose(); // 釋放 Texture
+                    }
+                }
+                material.dispose(); // 釋放 Material
+            }
         </script>
     </body>
 </html>
