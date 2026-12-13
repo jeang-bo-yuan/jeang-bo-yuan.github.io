@@ -262,6 +262,8 @@
 
             <section class="ast-viewer" aria-label="語法生成 AST">
                 <h2>語法生成 AST</h2>
+                <p class="ast-hint">綠色節點：子節點被收合的 Non-Terminal Symbol，點擊展開</p>
+                <p class="ast-hint">紅色節點：Terminal Symbol</p>
                 <p class="ast-hint">點擊節點展開或收合，拖曳移動，滾輪縮放</p>
                 <div id="ast-chart" role="img" aria-label="建築語法生成抽象語法樹"></div>
             </section>
@@ -725,7 +727,22 @@
             // Helper:
             /////////////////////////////////////////////////
 
+            function applyAstLeafStyle(node) {
+                // 本來就是葉節點的節點樣式
+                if (node.children.length === 0) {
+                    node.itemStyle = {
+                        color: "#e53935",
+                        borderColor: "#e53935"
+                    };
+                    node.label = { color: "#e53935" };
+                    return;
+                }
+
+                node.children.forEach(applyAstLeafStyle);
+            }
+
             function renderSyntaxTree(root) {
+                applyAstLeafStyle(root);
                 astChart.setOption({
                     tooltip: {
                         trigger: "item",
@@ -744,7 +761,7 @@
                         edgeShape: "polyline",
                         edgeForkPosition: "50%",
                         expandAndCollapse: true,
-                        initialTreeDepth: 3,
+                        initialTreeDepth: 2,
                         roam: true,
                         label: {
                             position: "top",
@@ -752,11 +769,16 @@
                             align: "right",
                             fontSize: 11
                         },
-                        leaves: {
+                        leaves: { // 因為折疊而被視為葉節點的節點樣式
+                            itemStyle: {
+                                color: "#07f290",
+                                borderColor: "#07f290"
+                            },
                             label: {
                                 position: "right",
                                 verticalAlign: "middle",
-                                align: "left"
+                                align: "left",
+                                color: "#07f290"
                             }
                         },
                         lineStyle: {
