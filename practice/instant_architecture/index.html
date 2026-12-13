@@ -204,6 +204,9 @@
                 <h1 id="parameters-title">渲染</h1>
                 <label for="wireframe-toggle" class="inline-label">線框模式</label>
                 <input type="checkbox" id="wireframe-toggle" onchange="setBuildingWireframe()">
+                <br>
+                <label for="local-axes-helper-toggle" class="inline-label">顯示原件的區域座標軸</label>
+                <input type="checkbox" id="local-axes-helper-toggle" onchange="setLocalAxesHelperVisible()">
             </section>
 
             <section class="viewer" aria-label="3D 模型預覽">
@@ -530,6 +533,7 @@
                 building_group.add(mesh);
 
                 const localAxesHelper = new THREE.AxesHelper(1);
+                localAxesHelper.visible = document.querySelector("#local-axes-helper-toggle").checked;
                 mesh.add(localAxesHelper);
             }
 
@@ -539,13 +543,14 @@
                     return;
                 }
                 const material = await mtlPool.get(attr.material);
-                const geometry = (await objPool.get(attr.geometry, material)).clone(true);
-                geometry.position.copy(attr.position);
-                geometry.quaternion.copy(attr.quat);
-                building_group.add(geometry);
+                const objGroupClone = (await objPool.get(attr.geometry, material)).clone(true);
+                objGroupClone.position.copy(attr.position);
+                objGroupClone.quaternion.copy(attr.quat);
+                building_group.add(objGroupClone);
 
                 const localAxesHelper = new THREE.AxesHelper(1);
-                geometry.add(localAxesHelper);
+                localAxesHelper.visible = document.querySelector("#local-axes-helper-toggle").checked;
+                objGroupClone.add(localAxesHelper);
             }
 
             /////////////////////////////////////////////////
@@ -670,24 +675,39 @@
             }
             window.setBuildingWireframe = setBuildingWireframe;
 
+            function setLocalAxesHelperVisible() {
+                const visible = document.querySelector("#local-axes-helper-toggle").checked;
+
+                building_group.traverse((child) => {
+                    child.traverse((grandchild) => {
+                        // AxesHelper 是一個 LineSegments 物件，並且有 isLine 屬性
+                        if (grandchild.isLine) {
+                            grandchild.visible = visible;
+                        }
+                    });
+                });
+            }
+            window.setLocalAxesHelperVisible = setLocalAxesHelperVisible;
+
             function clearScene(scene) {
                 // 1. 遍歷場景中的所有子物件，手動釋放幾何體、材質與貼圖
                 scene.traverse((object) => {
-                    if (!object.isMesh) return;
+                    if (!object.isMesh && !object.isLine) return;
 
                     // 釋放幾何體 (BufferGeometry)
                     if (object.geometry) {
-                    object.geometry.dispose();
+                        console.log(`Disposing ${object.isLine ? "Line" : "Mesh"} geometry: ${object.geometry.uuid}`);
+                        object.geometry.dispose();
                     }
 
                     // 釋放材質 (Material) 與其包含的貼圖 (Texture)
                     if (object.material) {
-                    if (Array.isArray(object.material)) {
-                        // 處理多材質陣列 (Multi-material)
-                        object.material.forEach((material) => disposeMaterial(material));
-                    } else {
-                        disposeMaterial(object.material);
-                    }
+                        if (Array.isArray(object.material)) {
+                            // 處理多材質陣列 (Multi-material)
+                            object.material.forEach((material) => disposeMaterial(material));
+                        } else {
+                            disposeMaterial(object.material);
+                        }
                     }
                 });
 
