@@ -4,6 +4,7 @@
 import { MTLLoader } from "three/addons/loaders/MTLLoader.js";
 import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
 import { TextureLoader } from "three";
+import * as THREE from 'three';
 
 class MTLResourcePool {
     constructor() {
@@ -20,6 +21,7 @@ class MTLResourcePool {
         return new Promise(
             (resolve, reject) => {
                 mtlLoader.load(url, (materials) => {
+                    materials.uuid = THREE.MathUtils.generateUUID(); // 為材質生成唯一的 UUID
                     this.pool.set(url, materials);
                     this.uuidSet.add(materials.uuid);
                     console.log(`MTL loaded: ${url}(uuid: ${materials.uuid})`);
@@ -56,7 +58,7 @@ class OBJResourcePool {
                 objLoader.load(url, (object) => {
                     this.pool.set(cacheKey, object);
                     this.uuidSet.add(object.uuid);
-                    console.log(`OBJ loaded: ${url} (uuid: ${object.uuid}) with materials: ${materialInfo}(uuid: ${materials?.uuid ?? "N/A"})`);
+                    console.log(`OBJ loaded: ${url} (uuid: ${object.uuid}) with materials (uuid: ${materials?.uuid ?? "N/A"})`);
                     resolve(object);
                 }, undefined, reject);
             }

@@ -433,6 +433,71 @@
                 }
             }
 
+            class WallGrid_to_PlaneAndDecoration {
+                constructor() {}
+
+                attr_matching(attr) {
+                    return true; // 這裡可以根據 attr 判斷是否符合該規則的條件
+                }
+
+                generate(attr) {
+                    // 牆面
+                    const result = [
+                        {
+                            symbol: "plane_geometry",
+                            attr: {...attr}
+                        }
+                    ];
+
+                    let choice = random();
+                    if (choice < 0.5) {
+                        choice = random();
+
+                        if (choice < 0.3 && attr.W > 2.4) {
+                            result.push({
+                                symbol: "obj_model",
+                                attr: {
+                                    ...attr,
+                                    material: randomSample(['./resources/window_square_big.mtl']),
+                                    geometry: './resources/window_square_big.obj'
+                                }
+                            });
+                        }
+                        else if (choice < 0.5) {
+                            result.push({
+                                symbol: "obj_model",
+                                attr: {
+                                    ...attr,
+                                    material: randomSample(['./resources/window.mtl']),
+                                    geometry: './resources/window.obj'
+                                }
+                            });
+                        }
+                        else {
+                            result.push({
+                                symbol: "obj_model",
+                                attr: {
+                                    ...attr,
+                                    material: randomSample(['./resources/window_square.mtl']),
+                                    geometry: './resources/window_square.obj'
+                                }
+                            });
+                        }
+                    }
+                    else if (choice < 0.8) {
+                        result.push({
+                            symbol: "obj_model",
+                            attr: {
+                                ...attr,
+                                material: randomSample(['./resources/door.mtl', './resources/door_metal.mtl']),
+                                geometry: './resources/door.obj'
+                            }
+                        });
+                    }
+                    return result;
+                }
+            }
+
             /////////////////////////////////////////////////
             // Terminal Symbols:
             /////////////////////////////////////////////////
@@ -466,6 +531,21 @@
                 mesh.add(localAxesHelper);
             }
 
+            async function obj_model(attr) {
+                if (!attr.material || !attr.geometry) {
+                    console.error("obj_model requires both 'material' and 'geometry' attributes.");
+                    return;
+                }
+                const material = await mtlPool.get(attr.material);
+                const geometry = (await objPool.get(attr.geometry, material)).clone(true);
+                geometry.position.copy(attr.position);
+                geometry.quaternion.copy(attr.quat);
+                building_group.add(geometry);
+
+                const localAxesHelper = new THREE.AxesHelper(1);
+                geometry.add(localAxesHelper);
+            }
+
             /////////////////////////////////////////////////
             // Procedural Generation:
             /////////////////////////////////////////////////
@@ -480,11 +560,15 @@
                 ],
                 "Wall": [
                     new Wall_to_WallGrid()
+                ],
+                "WallGrid": [
+                    new WallGrid_to_PlaneAndDecoration()
                 ]
             };
 
             const terminal_symbols = {
-                "WallGrid": plane_geometry,
+                "plane_geometry": plane_geometry,
+                "obj_model": obj_model,
                 "Roof": plane_geometry
             };
 
