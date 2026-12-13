@@ -214,9 +214,12 @@
 
         <script type="module">
             import * as THREE from "three";
-            import { MTLLoader } from "three/addons/loaders/MTLLoader.js";
-            import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
+            import { MTLResourcePool, OBJResourcePool, TextureResourcePool } from "/js/three_js_res_pool.js";
             import { scene, camera, renderer, controls, setupViewer, cameraLookat } from "/js/three_js_basic_setup.js";
+
+            const mtlPool = new MTLResourcePool();
+            const objPool = new OBJResourcePool();
+            const texturePool = new TextureResourcePool();
 
             const viewer = document.querySelector(".viewer");
             const status = document.querySelector("#status");
@@ -236,6 +239,9 @@
              * - D: 深度（in Z 軸）
              * - position: 幾何體的位置（in World）
              * - quat: 幾何體的旋轉角度（THREE.Quaternion in World）
+             * - texture: 材質貼圖路徑（可選，若有則會被傳遞給子 Symbol）
+             * - material: 材質路徑（可選，若有則會被傳遞給子 Symbol。優先級：material > texture）
+             * - geometry: 幾何體路徑（可選，若有則會被傳遞給子 Symbol）
              * 
              * 物體從 Attribute 座標系轉換到世界座標系（World）時，先旋轉再平移，公式如下：
              * P_world = R_attr * P_attr + T_attr
@@ -431,9 +437,24 @@
             // Terminal Symbols:
             /////////////////////////////////////////////////
 
-            function plane_geometry(attr) {
+            async function plane_geometry(attr) {
                 const geometry = new THREE.PlaneGeometry(attr.W, attr.H);
-                const material = new THREE.MeshStandardMaterial({ color: 0x9aa3ad });
+                let material;
+                if (attr.material) {
+                    // 若有材質，則使用材質
+                    material = await mtlPool.get(attr.material);
+                }
+                else if (attr.texture) {
+                    // 若有貼圖，則使用貼圖材質
+                    material = new THREE.MeshStandardMaterial({
+                        map: await texturePool.get(attr.texture),
+                        side: THREE.DoubleSide
+                    });
+                }
+                else {
+                    // 否則，使用純色材質，顏色為灰色
+                    material = new THREE.MeshStandardMaterial({ color: 0x9aa3ad });
+                }
                 const mesh = new THREE.Mesh(geometry, material);
                 mesh.position.copy(attr.position);
                 mesh.quaternion.copy(attr.quat);
@@ -467,9 +488,9 @@
                 "Roof": plane_geometry
             };
 
-            function procedural_generation() {
+            async function procedural_generation() {
                 const symbols = [];
-                const random = createRandomFunction();
+                initializeRandomFunction();
 
                 // 取得使用者輸入的參數
                 try {
@@ -489,6 +510,7 @@
                             D: D * UNIT_SIZE,
                             position: new THREE.Vector3(0, H * UNIT_SIZE / 2, 0),
                             quat: new THREE.Quaternion(),
+                            texture: randomSample(["./resources/brick.png", "./resources/brown-wood-planks.jpg"]),
                             __S_shape__: parseInt(document.querySelector("#building-shape").value)
                         }
                     })
@@ -511,7 +533,7 @@
 
                     // 如果是終端符號，則直接生成幾何體
                     if (terminal_symbols[current_symbol.symbol]) {
-                        terminal_symbols[current_symbol.symbol](current_symbol.attr);
+                        await terminal_symbols[current_symbol.symbol](current_symbol.attr);
                         continue;
                     }
 
@@ -528,7 +550,7 @@
                             matched_rules.push(rule);
                         }
                     }
-                    const matched_rule = matched_rules[Math.floor(random() * matched_rules.length)];
+                    const matched_rule = randomSample(matched_rules);
 
                     if (matched_rule) {
                         const new_symbols = matched_rule.generate(current_symbol.attr);
@@ -589,13 +611,20 @@
 
             // 輔助函式：釋放單一材質及其所有貼圖屬性
             function disposeMaterial(material) {
+                if (mtlPool.insidePool(material.uuid)) {
+                    return; // 如果材質在 mtlPool 中，則跳過釋放
+                }
+
                 // 檢查材質上的所有屬性（如 map, normalMap, roughnessMap, envMap 等）
                 for (const key of Object.keys(material)) {
                     const value = material[key];
-                    if (value && typeof value === "object" && "minFilter" in value) {
-                    value.dispose(); // 釋放 Texture
+                    if (value && typeof value === "object" && "minFilter" in value && !texturePool.insidePool(value.uuid)) {
+                        console.log(`Disposing texture: ${value.uuid}`);
+                        value.dispose(); // 釋放 Texture
                     }
                 }
+
+                console.log(`Disposing material: ${material.uuid}`);
                 material.dispose(); // 釋放 Material
             }
 
@@ -608,6 +637,7 @@
             const randomSeedLockIcon = document.querySelector("#random-seed-lock-icon");
             const randomSeedControl = document.querySelector(".seed-control-row");
             let randomSeedLocked = false;
+            let random = function () { return Math.random(); }; // 預設使用 Math.random()
 
             randomSeedLock.addEventListener("click", () => {
                 randomSeedLocked = !randomSeedLocked;
@@ -620,7 +650,7 @@
                     : "/img/google_material_icon_lock_open.png";
             });
 
-            function createRandomFunction() {
+            function initializeRandomFunction() {
                 // 選擇 seed
                 let seed;
                 if (randomSeedLocked) {
@@ -634,15 +664,29 @@
                     randomSeedInput.value = String(seed);
                 }
 
-                // 使用 xorshift32 演算法生成隨機數
+                // 使用 xorshift32 演算法生成隨機數，生成範圍：[0, 1)
                 let state = seed >>> 0;
-                return function () {
+                random = function () {
                     state = (state + 0x6D2B79F5) >>> 0;
                     let value = state;
                     value = Math.imul(value ^ (value >>> 15), value | 1);
                     value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
                     return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
                 };
+            }
+            initializeRandomFunction(); // 初始化隨機數生成器
+
+            /**
+             * @param {Array} array - 要從中隨機抽樣的陣列
+             * @returns {any} - 從陣列中隨機抽取的一個元素
+             * @throws {Error} - 如果輸入不是非空陣列，則拋出錯誤
+             */
+            function randomSample(array) {
+                if (!Array.isArray(array) || array.length === 0) {
+                    throw new Error("Input must be a non-empty array.");
+                }
+                const index = Math.floor(random() * array.length);
+                return array[index];
             }
         </script>
     </body>

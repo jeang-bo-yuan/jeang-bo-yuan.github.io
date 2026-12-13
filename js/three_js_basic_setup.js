@@ -39,9 +39,9 @@ const keyLight = new THREE.DirectionalLight(0xffffff, 3);
 keyLight.position.set(-4, 8, 6);
 keyLight.castShadow = true;
 // 1. 加上微小的負向深度偏移（數值可依場景大小在 -0.0001 ~ -0.005 之間微調）
-// keyLight.shadow.bias = -0.0005;
+keyLight.shadow.bias = -0.0005;
 // 2. 沿著法線方向做偏移（對這種垂直相交的牆面 / BoxGeometry 特別有效）
-// keyLight.shadow.normalBias = 0.02;
+keyLight.shadow.normalBias = 0.02;
 scene.add(keyLight);
 
 // 渲染迴圈
