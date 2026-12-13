@@ -389,6 +389,44 @@
                 }
             }
 
+            class Wall_to_WallGrid {
+                constructor() {}
+
+                attr_matching(attr) {
+                    return true; // 這裡可以根據 attr 判斷是否符合該規則的條件
+                }
+
+                generate(attr) {
+                    const result = [];
+                    const gridRows = Math.ceil(attr.H / UNIT_SIZE - 1e-9); // 計算牆壁高度可以分成幾個格子，避免浮點數誤差
+                    const gridCols = Math.ceil(attr.W / UNIT_SIZE - 1e-9); // 計算牆壁寬度可以分成幾個格子，避免浮點數誤差
+                    const gridHeight = attr.H / gridRows; // 平均分配高度，避免最後一列格子高度過小
+                    const gridWidth = attr.W / gridCols; // 平均分配寬度，避免最後一行格子寬度過小
+
+                    for (let row = 0; row < gridRows; row++) {
+                        for (let col = 0; col < gridCols; col++) {
+                            const localPosition = new THREE.Vector3(
+                                -attr.W / 2 + gridWidth / 2 + col * gridWidth,
+                                -attr.H / 2 + gridHeight / 2 + row * gridHeight,
+                                0
+                            );
+                            const worldTransform = localTransformToWorld(attr, localPosition, new THREE.Quaternion());
+                            result.push({
+                                symbol: "WallGrid",
+                                attr: {
+                                    ...attr, // Attribute Propagation: 繼承父層的屬性
+                                    W: gridWidth,
+                                    H: gridHeight,
+                                    position: worldTransform.position,
+                                    quat: worldTransform.quat
+                                }
+                            });
+                        }
+                    }
+                    return result;
+                }
+            }
+
             /////////////////////////////////////////////////
             // Terminal Symbols:
             /////////////////////////////////////////////////
@@ -418,11 +456,14 @@
                 ],
                 "BasicBox": [
                     new BasicBox_to_WallAndRoof()
+                ],
+                "Wall": [
+                    new Wall_to_WallGrid()
                 ]
             };
 
             const terminal_symbols = {
-                "Wall": plane_geometry,
+                "WallGrid": plane_geometry,
                 "Roof": plane_geometry
             };
 
