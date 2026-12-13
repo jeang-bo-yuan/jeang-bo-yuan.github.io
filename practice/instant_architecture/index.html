@@ -611,14 +611,14 @@
 
             // 輔助函式：釋放單一材質及其所有貼圖屬性
             function disposeMaterial(material) {
-                if (mtlPool.insidePool(material.uuid)) {
+                if (mtlPool.insidePool(material)) {
                     return; // 如果材質在 mtlPool 中，則跳過釋放
                 }
 
                 // 檢查材質上的所有屬性（如 map, normalMap, roughnessMap, envMap 等）
                 for (const key of Object.keys(material)) {
                     const value = material[key];
-                    if (value && typeof value === "object" && "minFilter" in value && !texturePool.insidePool(value.uuid)) {
+                    if (value && typeof value === "object" && "minFilter" in value && !texturePool.insidePool(value)) {
                         console.log(`Disposing texture: ${value.uuid}`);
                         value.dispose(); // 釋放 Texture
                     }
