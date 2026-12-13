@@ -251,6 +251,7 @@
              * 如下
              * - __S_shape__（Int，建築 footprint 的形狀，每個值的意義見上方 #building-shape 下拉選單）
              * - __BasicBox__wall_side（四位的 bit flag 組成的數字，依序代表 +X、-Z、-X、+Z 方向是否要有牆面）
+             * - __WallGrid__floor（Int，樓層，最下方為 1 樓）
              */
 
             /**
@@ -424,7 +425,8 @@
                                     W: gridWidth,
                                     H: gridHeight,
                                     position: worldTransform.position,
-                                    quat: worldTransform.quat
+                                    quat: worldTransform.quat,
+                                    __WallGrid__floor: row + 1 // 樓層從 1 開始
                                 }
                             });
                         }
@@ -453,7 +455,7 @@
                     if (choice < 0.5) {
                         choice = random();
 
-                        if (choice < 0.3 && attr.W > 2.4) {
+                        if (choice < 0.3 && attr.W > 1.6) {
                             result.push({
                                 symbol: "obj_model",
                                 attr: {
@@ -484,7 +486,7 @@
                             });
                         }
                     }
-                    else if (choice < 0.8) {
+                    else if (choice < 0.8 && attr.__WallGrid__floor === 1) {
                         result.push({
                             symbol: "obj_model",
                             attr: {
