@@ -265,6 +265,7 @@
                 <p class="ast-hint">綠色節點：子節點被收合的 Non-Terminal Symbol，點擊展開</p>
                 <p class="ast-hint">紅色節點：Terminal Symbol</p>
                 <p class="ast-hint">點擊節點展開或收合，拖曳移動，滾輪縮放</p>
+                <p class="ast-hint">滑鼠停留節點可在 3D 預覽中查看對應範圍</p>
                 <div id="ast-chart" role="img" aria-label="建築語法生成抽象語法樹"></div>
             </section>
         </main>
@@ -275,18 +276,17 @@
             import { MTLResourcePool, OBJResourcePool, TextureResourcePool } from "/js/three_js_res_pool.js";
             import { scene, camera, renderer, controls, setupViewer, cameraLookat } from "/js/three_js_basic_setup.js";
 
+            // 初始化資源池
             const mtlPool = new MTLResourcePool();
             const objPool = new OBJResourcePool();
             const texturePool = new TextureResourcePool();
 
+            // 初始化場景
             const viewer = document.querySelector(".viewer");
             const status = document.querySelector("#status");
             const building_group = new THREE.Group();
             scene.add(building_group);
             setupViewer(viewer);
-
-            const astChart = echarts.init(document.querySelector("#ast-chart"));
-            window.addEventListener("resize", () => astChart.resize());
 
             const axesHelper = new THREE.AxesHelper(5);
             scene.add(axesHelper);
@@ -664,7 +664,11 @@
                             __S_shape__: parseInt(document.querySelector("#building-shape").value)
                         }
                     };
-                    astRoot = { name: startSymbol.symbol, children: [] };
+                    astRoot = {
+                        name: startSymbol.symbol,
+                        children: [],
+                        attr: getAstPreviewAttr(startSymbol.attr)
+                    };
                     symbols.push({ ...startSymbol, astNode: astRoot });
 
                     cameraLookat(new THREE.Vector3(1, 1, 1).multiplyScalar(Math.max(W, H, D) * 4.5)
@@ -676,6 +680,8 @@
                 }
 
                 // 清空場景中的舊建築物件
+                astPreviewEnabled = false;
+                astPreview.visible = false;
                 clearScene(building_group);
 
                 // 開始語法生成過程
@@ -708,7 +714,11 @@
                     if (matched_rule) {
                         const new_symbols = matched_rule.generate(current_symbol.attr);
                         for (const new_symbol of new_symbols) {
-                            const astChild = { name: new_symbol.symbol, children: [] };
+                            const astChild = {
+                                name: new_symbol.symbol,
+                                children: [],
+                                attr: getAstPreviewAttr(new_symbol.attr)
+                            };
                             current_symbol.astNode.children.push(astChild);
                             symbols.push({ ...new_symbol, astNode: astChild });
                         }
@@ -718,14 +728,69 @@
                 }
 
                 renderSyntaxTree(astRoot);
+                astPreviewEnabled = true;
                 setBuildingWireframe();
             }
             // export
             window.procedural_generation = procedural_generation;
             
             /////////////////////////////////////////////////
-            // Helper:
+            // AST Preview & ECharts:
             /////////////////////////////////////////////////
+
+            const astChart = echarts.init(document.querySelector("#ast-chart"));
+            window.addEventListener("resize", () => astChart.resize());
+
+            const astPreview = new THREE.Group();
+            const astPreviewBox = new THREE.Mesh(
+                new THREE.BoxGeometry(1, 1, 1),
+                new THREE.MeshBasicMaterial({
+                    color: 0x00bcd4,
+                    transparent: true,
+                    opacity: 0.25,
+                    depthWrite: false
+                })
+            );
+            astPreviewBox.renderOrder = 10;
+            astPreview.add(astPreviewBox);
+            const astPreviewEdges = new THREE.LineSegments(
+                new THREE.EdgesGeometry(astPreviewBox.geometry),
+                new THREE.LineBasicMaterial({ color: 0x00a5bd, depthTest: false })
+            );
+            astPreviewEdges.renderOrder = 11;
+            astPreview.add(astPreviewEdges);
+            astPreview.visible = false;
+            scene.add(astPreview);
+            let astPreviewEnabled = false;
+
+            astChart.on("mouseover", ({ data }) => {
+                if (!astPreviewEnabled || !data?.attr) return;
+
+                const { W, H, D, position, quat } = data.attr;
+                if (![W, H, D, position?.x, position?.y, position?.z, quat?.x, quat?.y, quat?.z, quat?.w]
+                    .every(Number.isFinite) || W <= 0 || H <= 0 || D <= 0) {
+                    astPreview.visible = false;
+                    return;
+                }
+
+                astPreview.position.set(position.x, position.y, position.z);
+                astPreview.quaternion.set(quat.x, quat.y, quat.z, quat.w);
+                astPreview.scale.set(W, H, D);
+                astPreview.visible = true;
+            });
+            astChart.on("mouseout", () => {
+                astPreview.visible = false;
+            });
+
+            function getAstPreviewAttr(attr) {
+                return {
+                    W: attr.W,
+                    H: attr.H,
+                    D: attr.D,
+                    position: { x: attr.position.x, y: attr.position.y, z: attr.position.z },
+                    quat: { x: attr.quat.x, y: attr.quat.y, z: attr.quat.z, w: attr.quat.w }
+                };
+            }
 
             function applyAstLeafStyle(node) {
                 // 本來就是葉節點的節點樣式
@@ -792,6 +857,10 @@
                 }, true);
             }
             renderSyntaxTree({ name: "S", children: [] });
+
+            /////////////////////////////////////////////////
+            // Helper:
+            /////////////////////////////////////////////////
 
             function setBuildingWireframe() {
                 const value = document.querySelector("#wireframe-toggle").checked;
