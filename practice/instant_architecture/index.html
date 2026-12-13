@@ -11,15 +11,16 @@
         <style>
             main {
                 display: grid;
-                grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
+                grid-template-columns: minmax(220px, 280px) minmax(0, 1.2fr) minmax(280px, 1fr);
                 gap: 16px;
-                max-width: 1440px;
+                max-width: 1800px;
                 margin: 0 auto;
                 padding: 20px;
             }
 
             .panel,
-            .viewer {
+            .viewer,
+            .ast-viewer {
                 overflow: auto;
                 border: 1px solid #e3e3e3;
                 border-radius: 12px;
@@ -117,6 +118,33 @@
                 max-height: 80vh;
             }
 
+            .ast-viewer {
+                display: flex;
+                box-sizing: border-box;
+                height: 80vh;
+                min-height: 520px;
+                max-height: 80vh;
+                flex-direction: column;
+                padding: 16px;
+            }
+
+            .ast-viewer h2 {
+                margin-bottom: 4px;
+                font-size: 1.1rem;
+            }
+
+            .ast-hint {
+                margin-bottom: 8px;
+                color: #666;
+                font-size: 0.85rem;
+            }
+
+            #ast-chart {
+                width: 100%;
+                min-height: 0;
+                flex: 1;
+            }
+
             .viewer canvas {
                 display: block;
                 width: 100%;
@@ -146,6 +174,16 @@
                 pointer-events: none;
             }
 
+            @media (max-width: 1050px) {
+                main {
+                    grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
+                }
+
+                .ast-viewer {
+                    grid-column: 2;
+                }
+            }
+
             @media (max-width: 720px) {
                 main {
                     grid-template-columns: 1fr;
@@ -155,13 +193,21 @@
                 .viewer {
                     min-height: 380px;
                 }
+
+                .ast-viewer {
+                    height: 560px;
+                    min-height: 560px;
+                    max-height: none;
+                    grid-column: auto;
+                }
             }
         </style>
         <script type="importmap">
             {
                 "imports": {
                     "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
-                    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+                    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/",
+                    "echarts": "https://cdn.jsdelivr.net/npm/echarts@5.6.0/dist/echarts.esm.min.js"
                 }
             }
         </script>
@@ -213,10 +259,17 @@
                 <p class="viewer-label">模型預覽</p>
                 <p class="status" id="status" role="status" aria-live="polite"></p>
             </section>
+
+            <section class="ast-viewer" aria-label="語法生成 AST">
+                <h2>語法生成 AST</h2>
+                <p class="ast-hint">點擊節點展開或收合，拖曳移動，滾輪縮放</p>
+                <div id="ast-chart" role="img" aria-label="建築語法生成抽象語法樹"></div>
+            </section>
         </main>
 
         <script type="module">
             import * as THREE from "three";
+            import * as echarts from "echarts";
             import { MTLResourcePool, OBJResourcePool, TextureResourcePool } from "/js/three_js_res_pool.js";
             import { scene, camera, renderer, controls, setupViewer, cameraLookat } from "/js/three_js_basic_setup.js";
 
@@ -229,6 +282,9 @@
             const building_group = new THREE.Group();
             scene.add(building_group);
             setupViewer(viewer);
+
+            const astChart = echarts.init(document.querySelector("#ast-chart"));
+            window.addEventListener("resize", () => astChart.resize());
 
             const axesHelper = new THREE.AxesHelper(5);
             scene.add(axesHelper);
@@ -581,6 +637,7 @@
 
             async function procedural_generation() {
                 const symbols = [];
+                let astRoot;
                 initializeRandomFunction();
 
                 // 取得使用者輸入的參數
@@ -593,7 +650,7 @@
                         throw new Error("Invalid input");
                     }
 
-                    symbols.push({
+                    const startSymbol = {
                         symbol: "S",
                         attr: {
                             W: W * UNIT_SIZE,
@@ -604,7 +661,9 @@
                             texture: randomSample(["./resources/brick.png", "./resources/brown-wood-planks.jpg"]),
                             __S_shape__: parseInt(document.querySelector("#building-shape").value)
                         }
-                    })
+                    };
+                    astRoot = { name: startSymbol.symbol, children: [] };
+                    symbols.push({ ...startSymbol, astNode: astRoot });
 
                     cameraLookat(new THREE.Vector3(1, 1, 1).multiplyScalar(Math.max(W, H, D) * 4.5)
                                 , new THREE.Vector3(0, H * 3 / 2, 0));
@@ -635,6 +694,7 @@
                         console.error(`No split rules defined for symbol: ${current_symbol.symbol}`);
                         continue;
                     }
+                    // 使用 Attribute Matching 來選擇符合條件的規則，並且隨機選擇其中一個
                     const matched_rules = [];
                     for (const rule of rules) {
                         if (rule.attr_matching(current_symbol.attr)) {
@@ -645,12 +705,17 @@
 
                     if (matched_rule) {
                         const new_symbols = matched_rule.generate(current_symbol.attr);
-                        symbols.push(...new_symbols);
+                        for (const new_symbol of new_symbols) {
+                            const astChild = { name: new_symbol.symbol, children: [] };
+                            current_symbol.astNode.children.push(astChild);
+                            symbols.push({ ...new_symbol, astNode: astChild });
+                        }
                     } else {
                         console.error(`No matching rule found for symbol: ${current_symbol.symbol} with attributes:`, current_symbol.attr);
                     }
                 }
 
+                renderSyntaxTree(astRoot);
                 setBuildingWireframe();
             }
             // export
@@ -659,6 +724,52 @@
             /////////////////////////////////////////////////
             // Helper:
             /////////////////////////////////////////////////
+
+            function renderSyntaxTree(root) {
+                astChart.setOption({
+                    tooltip: {
+                        trigger: "item",
+                        formatter: ({ name }) => name
+                    },
+                    series: [{
+                        type: "tree",
+                        data: [root],
+                        orient: "LR",
+                        top: "4%",
+                        left: "5%",
+                        bottom: "4%",
+                        right: "20%",
+                        symbol: "circle",
+                        symbolSize: 8,
+                        edgeShape: "polyline",
+                        edgeForkPosition: "50%",
+                        expandAndCollapse: true,
+                        initialTreeDepth: 3,
+                        roam: true,
+                        label: {
+                            position: "top",
+                            verticalAlign: "middle",
+                            align: "right",
+                            fontSize: 11
+                        },
+                        leaves: {
+                            label: {
+                                position: "right",
+                                verticalAlign: "middle",
+                                align: "left"
+                            }
+                        },
+                        lineStyle: {
+                            color: "#9aa3ad",
+                            width: 1
+                        },
+                        emphasis: {
+                            focus: "ancestor"
+                        }
+                    }]
+                }, true);
+            }
+            renderSyntaxTree({ name: "S", children: [] });
 
             function setBuildingWireframe() {
                 const value = document.querySelector("#wireframe-toggle").checked;
